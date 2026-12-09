@@ -78,9 +78,14 @@ def _cargo_vendor(folder, package_name):
         raise RuntimeError(f"{package_name}: cargo_vendor is set but the source has no Cargo.lock")
 
     result = subprocess.run([cargo, "vendor", "--locked", "vendor"], cwd=folder,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     if result.returncode != 0:
         raise RuntimeError(f"cargo vendor failed for {package_name}:\n{result.stderr.strip()}")
+
+    # cargo vendor prints the source replacement it needs: crates-io and
+    # every git dependency (bcachefs-tools pins a fuser fork from git).
+    # Without the git entries an offline build cannot resolve them.
+    replacement = result.stdout if "[source.crates-io]" in result.stdout else _CARGO_SOURCE_REPLACEMENT
 
     config_dir = os.path.join(folder, ".cargo")
     os.makedirs(config_dir, exist_ok=True)
@@ -91,7 +96,7 @@ def _cargo_vendor(folder, package_name):
             existing = f.read()
     if "[source.crates-io]" not in existing:
         with open(config_path, "a") as f:
-            f.write(_CARGO_SOURCE_REPLACEMENT)
+            f.write("\n" + replacement)
     logger.log.info(f"Vendored the Rust crates of \x1b[1;37m{package_name}\x1b[0m.")
 
 

@@ -18,7 +18,7 @@ def _verify_archive(content, filename, package_name, package_version):
     import gzip, lzma, bz2, zipfile, tarfile, io
 
     try:
-        if filename.endswith((".tar.gz", ".tgz")):
+        if filename.endswith((".tar.gz", ".tgz", ".crate")):  # .crate: crates.io, gzipped tar
             _drain(gzip.GzipFile(fileobj=io.BytesIO(content)))
         elif filename.endswith(".tar.xz"):
             # lzma.LZMAFile has no fileobj parameter (unlike gzip/bz2), so

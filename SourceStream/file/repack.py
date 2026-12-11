@@ -100,6 +100,86 @@ def _cargo_vendor(folder, package_name):
     logger.log.info(f"Vendored the Rust crates of \x1b[1;37m{package_name}\x1b[0m.")
 
 
+def _zig_binary(zig_version):
+    """A zig executable of exactly `zig_version`.
+
+    The one on PATH is used when its version matches; otherwise the official
+    static release is downloaded once into input/.zig-<version>/ (the deploy
+    runners have no zig). Zig rejects build.zig files written for another
+    minor version, so a mismatching zig is never used.
+    """
+    zig = shutil.which("zig")
+    if zig:
+        result = subprocess.run([zig, "version"], stdout=subprocess.PIPE, text=True)
+        if result.returncode == 0 and result.stdout.strip() == zig_version:
+            return zig
+
+    name = f"zig-x86_64-linux-{zig_version}"
+    root = os.path.join(SourceStream.DIR_INPUT, f".zig-{zig_version}")
+    zig = os.path.join(root, name, "zig")
+    if os.path.exists(zig):
+        return zig
+
+    import requests
+    url = f"https://ziglang.org/download/{zig_version}/{name}.tar.xz"
+    logger.log.info(f"Downloading zig {zig_version} for dependency fetching ...")
+    r = requests.get(url, timeout=300)
+    r.raise_for_status()
+    _clean(root)
+    os.makedirs(root)
+    archive = os.path.join(root, f"{name}.tar.xz")
+    with open(archive, "wb") as f:
+        f.write(r.content)
+    with tarfile.open(archive) as f:
+        f.extractall(root)
+    os.remove(archive)
+    if not os.path.exists(zig):
+        raise RuntimeError(f"zig {zig_version} archive did not contain {name}/zig")
+    return zig
+
+
+def _zig_fetch(folder, package_name, zig_version):
+    """Vendor the Zig package dependencies of a source tree.
+
+    `zig build` downloads its dependencies (build.zig.zon) on first use, but
+    packages are built in an offline chroot. With `zig_fetch: "<zig
+    version>"` in upstream-sources.yml they are fetched here into
+    <source>/zig-cache (a Zig global cache); the build script then runs
+    `zig build --system zig-cache/p`, which never touches the network.
+
+    `zig build --fetch` skips transitive dependencies (ziglang/zig#20976),
+    so a build.zig.zon.txt (Ghostty ships one: every dependency URL,
+    transitive ones included) is fetched URL by URL when present.
+    """
+    zig = _zig_binary(zig_version)
+    cache = os.path.join(folder, "zig-cache")
+    env = dict(os.environ, ZIG_GLOBAL_CACHE_DIR=cache)
+
+    url_list = os.path.join(folder, "build.zig.zon.txt")
+    if os.path.exists(url_list):
+        with open(url_list) as f:
+            urls = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+        for url in urls:
+            result = subprocess.run([zig, "fetch", url], cwd=folder, env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            if result.returncode != 0:
+                raise RuntimeError(f"zig fetch {url} failed for {package_name}:\n{result.stderr.strip()}")
+    else:
+        result = subprocess.run([zig, "build", "--fetch"], cwd=folder, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if result.returncode != 0:
+            raise RuntimeError(f"zig build --fetch failed for {package_name}:\n{result.stderr.strip()}")
+
+    # Only the unpacked packages are needed; tmp/ and the compiler caches
+    # would only bloat the tarball.
+    for leftover in ("tmp", "o", "h", "z"):
+        _clean(os.path.join(cache, leftover))
+    if not os.path.isdir(os.path.join(cache, "p")):
+        raise RuntimeError(f"{package_name}: zig_fetch produced no packages")
+    count = len(os.listdir(os.path.join(cache, "p")))
+    logger.log.info(f"Vendored {count} Zig packages of \x1b[1;37m{package_name}\x1b[0m.")
+
+
 def _write_repacked_tar(tar, package_name, package_version, package_fullname):
     """Add the package source (plus BuildScripts extras) to an open tarfile."""
     tar.add(os.path.join(SourceStream.DIR_INPUT, package_fullname), arcname=package_fullname)
@@ -168,6 +248,11 @@ def repack_tool(packages):
         # Rust sources whose release tarball does not ship its crates.
         if SourceStream.YAML_SOURCES[package_name].get("cargo_vendor"):
             _cargo_vendor(package_path_folder, package_name)
+
+        # Zig sources: dependencies are fetched by zig build at build time.
+        zig_version = SourceStream.YAML_SOURCES[package_name].get("zig_fetch")
+        if zig_version:
+            _zig_fetch(package_path_folder, package_name, str(zig_version))
 
         # Create package directory where repacked tar file will be saved in.
         os.makedirs(os.path.join(SourceStream.DIR_OUTPUT, package_name), exist_ok=True)

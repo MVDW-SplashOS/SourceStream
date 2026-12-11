@@ -201,11 +201,9 @@ def _write_repacked_tar(tar, package_name, package_version, package_fullname):
 def repack_tool(packages):
     package_name = packages["package"]
     package_version = packages["version"]
-    # Same expansion as the download step, or archives whose file name uses
-    # another placeholder (icu4c-{VERSION_SEPARATE_UNDERSCORE}-src.tgz) are
-    # looked for under an unexpanded name and the repack fails.
-    package_url = download.expand_package_url(package_name, package_version)
-    package_filename = os.path.basename(package_url)
+    # Same file name as the download step (placeholders expanded, package
+    # name prefixed), or the archive is not found or another package's is.
+    package_filename = download.input_filename(package_name, package_version)
     package_fullname = f"{package_name}-{package_version}"
     package_path_input = os.path.join(SourceStream.DIR_INPUT, package_filename)
     package_path_folder = os.path.join(SourceStream.DIR_INPUT, package_fullname)

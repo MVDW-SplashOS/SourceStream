@@ -85,13 +85,27 @@ def expand_package_url(package_name, package_version):
     return url
 
 
+def input_filename(package_name, package_version):
+    """File name of a package's downloaded archive in input/.
+
+    Prefixed with the package name: two upstreams can publish archives with
+    the same file name (SPIRV-Headers and SPIRV-Tools both serve
+    vulkan-sdk-<version>.tar.gz), and with the bare name the second package
+    found the first one's archive "already downloaded" and was repacked
+    from it (spirv_tools shipped SPIRV-Headers, 11 Dec 2026). The URL's own
+    name stays as the suffix so its extension still selects the format.
+    """
+    url = expand_package_url(package_name, package_version)
+    return f"{package_name}--{os.path.basename(url)}"
+
+
 def download_tool(package):
     package_name = package["package"]
     package_version = package["version"]
 
     package_url = expand_package_url(package_name, package_version)
 
-    package_filename = os.path.basename(package_url)
+    package_filename = input_filename(package_name, package_version)
     package_path = os.path.join(SourceStream.DIR_INPUT, package_filename)
 
     if not os.path.exists(package_path):

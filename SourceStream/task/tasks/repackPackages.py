@@ -15,6 +15,19 @@ import os
 def run():
 
     SourceStream.PACKAGE_REBUILDING = True
+    try:
+        _run()
+    finally:
+        # Always cleared: as a service, a run that raised used to leave it
+        # set, and every later request was only queued, never run.
+        SourceStream.PACKAGE_REBUILDING = False
+
+    if(SourceStream.AS_SERVICE and SourceStream.PACKAGE_REBUILD_AFTEER_BUILD):
+        SourceStream.PACKAGE_REBUILD_AFTEER_BUILD = False
+        run()
+
+
+def _run():
 
     # Create input/output directory
     logger.log.info("Created input/output directory's.")
@@ -51,8 +64,16 @@ def run():
         tools = SourceStream.PACKAGES
 
     logger.log.info("Starting to download and check packages, this can take a while...")
+    # A package that cannot be downloaded (a release not published yet) is
+    # left out of this run; the others still repack and push.
+    ready = []
     for tool in tools:
-        download.download_tool(tool)
+        try:
+            download.download_tool(tool)
+            ready.append(tool)
+        except Exception as e:
+            logger.log.fail(f"Cannot download package \x1b[1;37m{tool['package']}({tool['version']})\x1b[0m, skipped this run:\n{e}")
+    tools = ready
 
     logger.log.info("Starting to repack packages, this can take a while...")
         
@@ -63,8 +84,3 @@ def run():
         
     logger.log.info("Starting to push packages to final destination...")
     push.push(tools)
-
-    SourceStream.PACKAGE_REBUILDING = False
-    if(SourceStream.AS_SERVICE and SourceStream.PACKAGE_REBUILD_AFTEER_BUILD):
-        SourceStream.PACKAGE_REBUILD_AFTEER_BUILD = False
-        run()

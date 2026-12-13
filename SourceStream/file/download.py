@@ -65,6 +65,25 @@ def _verify_archive(content, filename, package_name, package_version):
         )
 
 
+# The first bytes of each archive format: a cached file that does not start
+# with them is not an archive (an error page saved by an older SourceStream,
+# or a broken write) and is downloaded again.
+_MAGIC = (
+    ((".tar.xz",), b"\xfd7zXZ\x00"),
+    ((".tar.gz", ".tgz", ".crate"), b"\x1f\x8b"),
+    ((".tar.bz2",), b"BZh"),
+    ((".zip", ".whl"), b"PK"),
+)
+
+
+def _looks_like_archive(path):
+    for exts, magic in _MAGIC:
+        if path.endswith(exts):
+            with open(path, "rb") as f:
+                return f.read(len(magic)) == magic
+    return True
+
+
 def expand_package_url(package_name, package_version):
     """Upstream URL of a package with every version placeholder expanded.
 
@@ -108,13 +127,21 @@ def download_tool(package):
     package_filename = input_filename(package_name, package_version)
     package_path = os.path.join(SourceStream.DIR_INPUT, package_filename)
 
+    if os.path.exists(package_path) and not _looks_like_archive(package_path):
+        logger.log.warn(f"Cached archive of \x1b[1;37m{package_name}({package_version})\x1b[0m is not an archive: downloading it again.")
+        os.remove(package_path)
+
     if not os.path.exists(package_path):
         # Ask for the archive unencoded: some hosts (e.g. Netlify for
         # duktape.org) gzip-encode the transfer when the client advertises
         # gzip, which requests does by default. requests then returns the
         # decoded body, so its length never matches the (encoded)
         # Content-Length and the truncation check below fires falsely.
-        r = requests.get(package_url, headers={"Accept-Encoding": "identity"})
+        r = requests.get(package_url, headers={"Accept-Encoding": "identity"}, timeout=120)
+        # A 404 (a release not published yet) must never be cached as the
+        # archive: it would be reused by every later run.
+        if r.status_code != 200:
+            raise RuntimeError(f"Download of {package_url} failed: HTTP {r.status_code}.")
 
         # Verify the download: some mirrors (e.g. SourceForge) truncate
         # transfers without an error, and a silently truncated archive gets
@@ -127,5 +154,8 @@ def download_tool(package):
             )
         _verify_archive(r.content, package_filename, package_name, package_version)
 
-        open(package_path, 'wb').write(r.content)
+        # write then rename: never a half-written archive in input/
+        with open(package_path + ".part", 'wb') as f:
+            f.write(r.content)
+        os.replace(package_path + ".part", package_path)
         logger.log.ok(f"Downloaded package \x1b[1;37m{package_name}({package_version})\x1b[0m Successfully.")

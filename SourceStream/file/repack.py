@@ -7,11 +7,36 @@ from . import download
 import shutil
 import subprocess
 import tarfile
+import zipfile
 import os
 
 
 def _clean(path):
     shutil.rmtree(path, ignore_errors=True)
+
+
+def _archive_names(archive_path):
+    """Files in a tar archive, or in a zip (a Python wheel: prebuilt parts
+    that cannot be built offline, such as yt_dlp_ejs's bundled JavaScript)."""
+    if zipfile.is_zipfile(archive_path):
+        with zipfile.ZipFile(archive_path) as z:
+            return [n for n in z.namelist() if not n.endswith("/")]
+    with tarfile.open(archive_path) as f:
+        return [m.name for m in f.getmembers() if not m.isdir()]
+
+
+def _extract(archive_path, dest):
+    if zipfile.is_zipfile(archive_path):
+        with zipfile.ZipFile(archive_path) as z:
+            for n in z.namelist():
+                # no absolute paths or ../ out of the staging directory
+                target = os.path.realpath(os.path.join(dest, n))
+                if not target.startswith(os.path.realpath(dest) + os.sep):
+                    raise RuntimeError(f"unsafe path in {archive_path}: {n}")
+            z.extractall(dest)
+        return
+    with tarfile.open(archive_path) as f:
+        f.extractall(dest)
 
 
 def _verify_extracted(archive_path, folder):
@@ -23,8 +48,7 @@ def _verify_extracted(archive_path, folder):
     that on 14 Nov 2026). Paths are compared relative to the archive's
     top-level directory, since the tree may be renamed afterwards.
     """
-    with tarfile.open(archive_path) as f:
-        names = [m.name for m in f.getmembers() if not m.isdir()]
+    names = _archive_names(archive_path)
     names = [n[2:] if n.startswith("./") else n for n in names]
     tops = {n.split("/", 1)[0] for n in names if "/" in n}
     if len(tops) == 1:
@@ -218,9 +242,8 @@ def repack_tool(packages):
     os.makedirs(staging)
 
     try:
-        # Extract tar file into the isolated staging directory.
-        with tarfile.open(package_path_input) as f:
-            f.extractall(staging)
+        # Extract the archive into the isolated staging directory.
+        _extract(package_path_input, staging)
 
         # Check if the folder just extracted needs to be renamed.
         if isinstance(SourceStream.YAML_SOURCES[package_name]["subdir"], str):

@@ -46,7 +46,7 @@ def _verify_archive(content, filename, package_name, package_version):
                 d.decompress(chunk)
             if not d.eof:
                 raise RuntimeError("truncated bz2 stream")
-        elif filename.endswith(".zip"):
+        elif filename.endswith((".zip", ".whl")):  # .whl: a Python wheel is a zip
             with zipfile.ZipFile(io.BytesIO(content)) as z:
                 bad = z.testzip()
                 if bad is not None:

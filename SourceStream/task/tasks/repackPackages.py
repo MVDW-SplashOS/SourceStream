@@ -65,14 +65,17 @@ def _run():
 
     logger.log.info("Starting to download and check packages, this can take a while...")
     # A package that cannot be downloaded (a release not published yet) is
-    # left out of this run; the others still repack and push.
+    # left out of this run; the others still repack and push. The run still
+    # fails at the end, so a caller (the BuildScripts workflow) sees it.
     ready = []
+    failed = []
     for tool in tools:
         try:
             download.download_tool(tool)
             ready.append(tool)
         except Exception as e:
             logger.log.fail(f"Cannot download package \x1b[1;37m{tool['package']}({tool['version']})\x1b[0m, skipped this run:\n{e}")
+            failed.append(tool)
     tools = ready
 
     logger.log.info("Starting to repack packages, this can take a while...")
@@ -84,3 +87,6 @@ def _run():
         
     logger.log.info("Starting to push packages to final destination...")
     push.push(tools)
+
+    if failed and not SourceStream.AS_SERVICE:
+        exit(1)

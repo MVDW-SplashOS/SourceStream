@@ -39,19 +39,20 @@ def _extract(archive_path, dest):
         f.extractall(dest)
 
 
-def _verify_extracted(archive_path, folder):
+def _verify_extracted(archive_path, folder, whole=False):
     """Fail loudly when the extracted tree does not match the archive.
 
     A partial extraction (interrupted run, concurrent instance, stale
     leftovers) used to be repacked and pushed silently, producing corrupt
     packages that only fail later at build time (tcl/tcl_docs did exactly
     that on 14 Nov 2026). Paths are compared relative to the archive's
-    top-level directory, since the tree may be renamed afterwards.
+    top-level directory, since the tree may be renamed afterwards; `whole`:
+    the folder is the complete archive (subdir: false), nothing is left out.
     """
     names = _archive_names(archive_path)
     names = [n[2:] if n.startswith("./") else n for n in names]
     tops = {n.split("/", 1)[0] for n in names if "/" in n}
-    if len(tops) == 1:
+    if len(tops) == 1 and not whole:
         top = tops.pop()
         expected = {n[len(top) + 1:] for n in names if n.startswith(top + "/")}
     else:
@@ -264,7 +265,8 @@ def repack_tool(packages):
         os.rename(path_source, package_path_folder)
 
         # Never pack a partially extracted tree.
-        _verify_extracted(package_path_input, package_path_folder)
+        _verify_extracted(package_path_input, package_path_folder,
+                          whole=SourceStream.YAML_SOURCES[package_name]["subdir"] is False)
 
         # Rust sources whose release tarball does not ship its crates.
         if SourceStream.YAML_SOURCES[package_name].get("cargo_vendor"):

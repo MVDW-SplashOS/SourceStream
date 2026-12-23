@@ -86,7 +86,7 @@ def _run():
         pool.map(repack.repack_tool, tools)
         
     logger.log.info("Starting to push packages to final destination...")
-    push.push(tools)
+    failed += push.push(tools)
 
     if failed and not SourceStream.AS_SERVICE:
         exit(1)

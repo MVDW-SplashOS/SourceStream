@@ -6,15 +6,41 @@ import paramiko
 import os
 
 def push(packages):
+    """Push the repacked packages; returns the ones that could not be pushed."""
     if SourceStream.YAML_CONFIG["push"]["type"] == "sftp":
-        push_sftp(packages)
+        return push_sftp(packages)
     elif SourceStream.YAML_CONFIG["push"]["type"] == "none":
         logger.log.info("No push type set, will not move package from output.")
     else:
         logger.log.fail(f"Invalid push type '{SourceStream.YAML_CONFIG['push']['type']}' in configuration.")
         exit(1)
+    return []
+
+def replace_file(sftp, local_file, remote_file):
+    """Upload next to the file, then take its place.
+
+    A file uploaded by hand can belong to another user: it cannot be written
+    to, but in a directory of ours it can be replaced. A download that is
+    going on also never gets a half written file.
+    """
+    part = remote_file + ".part"
+    try:
+        sftp.remove(part)
+    except IOError:
+        pass
+    sftp.put(local_file, part)
+    try:
+        sftp.posix_rename(part, remote_file)
+    except IOError:
+        # server without the posix-rename extension
+        try:
+            sftp.remove(remote_file)
+        except FileNotFoundError:
+            pass
+        sftp.rename(part, remote_file)
 
 def push_sftp(packages):
+    failed = []
     
     sftp_host = SourceStream.YAML_CONFIG["push"]["sftp"]["host"]
     sftp_port = SourceStream.YAML_CONFIG["push"]["sftp"]["port"]
@@ -60,7 +86,7 @@ def push_sftp(packages):
                 
 
                 
-                sftp.put(local_file, remote_file)
+                replace_file(sftp, local_file, remote_file)
 
             except paramiko.ssh_exception.NoValidConnectionsError:
                 logger.log.fail(f"Failed to connect to '{sftp_host}:{sftp_port}'")
@@ -72,5 +98,8 @@ def push_sftp(packages):
                 logger.log.fail(f"The path '{sftp_path}' does not exist.")
                 
                 exit(1)
-            except OSError:
-                logger.log.fail("An unknown error occurred while transfering data, please check if permissions are set correctly.")
+            except OSError as e:
+                logger.log.fail(f"Cannot push package {package_name}({package_version}), please check if permissions are set correctly: {e}")
+                failed.append(package)
+
+    return failed

@@ -17,6 +17,12 @@ def _verify_archive(content, filename, package_name, package_version):
     transfer is caught here instead of during a build much later."""
     import gzip, lzma, bz2, zipfile, tarfile, io
 
+    # freedesktop.org's GitLab sometimes sends bzip2 under the name .tar.gz
+    # (24 Dec 2026). tarfile looks at the content when repacking, so what the
+    # archive is decides here as well, not its name.
+    if filename.endswith(_TAR_NAMES):
+        filename = next((exts[0] for exts, magic in _MAGIC[:3] if content.startswith(magic)), filename)
+
     try:
         if filename.endswith((".tar.gz", ".tgz", ".crate")):  # .crate: crates.io, gzipped tar
             _drain(gzip.GzipFile(fileobj=io.BytesIO(content)))
@@ -74,9 +80,13 @@ _MAGIC = (
     ((".tar.bz2",), b"BZh"),
     ((".zip", ".whl"), b"PK"),
 )
+_TAR_NAMES = tuple(e for exts, _ in _MAGIC[:3] for e in exts)
 
 
 def _looks_like_archive(path):
+    if path.endswith(_TAR_NAMES):
+        with open(path, "rb") as f:
+            return f.read(6).startswith(tuple(magic for _, magic in _MAGIC[:3]))
     for exts, magic in _MAGIC:
         if path.endswith(exts):
             with open(path, "rb") as f:
